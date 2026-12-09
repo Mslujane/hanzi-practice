@@ -1,0 +1,304 @@
+<!DOCTYPE html> 
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chinese Character Writing Practicing</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    text-align: center;
+    background-color: #f9f9f9;
+    margin: 0;
+    padding: 0;
+  }
+  #character {
+    margin: 10px auto;
+    width: 40vw;
+    height: 40vw;
+    max-width: 180px;
+    max-height: 180px;
+    border: 1px solid #ccc;
+    background-color: white;
+  }
+  .practice-box {
+    width: 40vw;
+    height: 40vw;
+    max-width: 180px;
+    max-height: 180px;
+    border: 1px solid #ccc;
+    background-color: white;
+    margin: 5px;
+  }
+  #practiceContainer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 100%;
+  }
+  .word-list {
+    margin-top: 20px;
+    list-style-type: none;
+    padding: 0;
+    text-align: left;
+    display: inline-block;
+  }
+  .word-list li {
+    margin: 4px 0;
+    font-size: 4vw;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .word-chinese {
+    font-family: "KaiTi", "楷体", serif;
+    font-weight: bold;
+    font-size: 6vw;
+    margin-right: 6px;
+  }
+  select, button {
+    padding: 5px;
+    font-size: 4vw;
+    margin: 5px;
+  }
+  h3.common-title {
+    display: inline-block;
+    border: 1px solid #ccc;
+    padding: 2px 6px;
+    margin-top: 10px;
+    font-size: 4vw;
+  }
+  #charAudioContainer {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  #charAudioContainer h2 {
+    font-size: 7vw;
+    margin: 0;
+  }
+  #charAudioContainer button {
+    font-size: 5vw;
+    padding: 5px 10px;
+  }
+</style>
+<script src="https://unpkg.com/hanzi-writer/dist/hanzi-writer.min.js"></script>
+</head>
+<body>
+
+<h1>Chinese Character Writing Practicing</h1>
+
+<p>select a category:</p>
+<select id="lessonSelect"></select>
+<br>
+<p>Select a Chinese character:</p>
+<select id="charSelect"></select>
+<p id="loadStatus" role="status" aria-live="polite"></p>
+<br>
+
+<div id="charAudioContainer">
+  <h2 id="charInfo"></h2>
+  <button id="playAudio">🔊</button>
+</div>
+
+<div id="wordList" class="word-list"></div><br>
+
+<p style="font-size:11px;">&nbsp;&nbsp;&nbsp;&nbsp;*The pronunciation of the words on this page is for reference only. It is recommended that you go to more professional websites or learn the pronunciation from your Chinese teacher.&nbsp;&nbsp;&nbsp;&nbsp;</p>
+
+<div id="character"></div>
+
+<p>Have a practice：✍️</p>
+<div id="practiceContainer"></div>
+
+<br><br>
+
+<script>
+const SHEET_ID = "1OhIY2yvP9_K4SsIk0yTDi-0-vOof99hoXYclf8lt_CY";
+const SHEET_NAME = "工作表1";
+
+let charData = {};   // 按 Lesson 存储: charData[lesson] = { character: {pinyin, english, words} }
+let lessonOrder = [];
+let currentLesson = "";
+let currentChars = [];
+let currentChar = "";
+let writer;
+
+// 加载 Google 表格（直接使用 Google Visualization 接口，不依赖已暂停的 opensheet 服务）
+function loadSheetData() {
+  return new Promise((resolve, reject) => {
+    const callbackName = "__hanziPracticeSheetResponse";
+    const script = document.createElement("script");
+    const timeoutId = setTimeout(() => finish(new Error("请求超时")), 15000);
+    let finished = false;
+
+    function finish(error, response) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeoutId);
+      script.remove();
+      delete window[callbackName];
+      if (error) reject(error);
+      else resolve(response);
+    }
+
+    window[callbackName] = response => finish(null, response);
+    script.onerror = () => finish(new Error("无法连接 Google 表格"));
+    const tqx = encodeURIComponent(`out:json;responseHandler:${callbackName}`);
+    const sheet = encodeURIComponent(SHEET_NAME);
+    script.src = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=${tqx}&sheet=${sheet}`;
+    document.head.appendChild(script);
+  });
+}
+
+function setLoadStatus(message, isError = false) {
+  const status = document.getElementById("loadStatus");
+  status.textContent = message;
+  status.style.color = isError ? "#b00020" : "#555";
+}
+
+loadSheetData()
+  .then(response => {
+    if (!response || response.status !== "ok" || !response.table) {
+      throw new Error("Google 表格没有返回有效数据");
+    }
+
+    const columns = response.table.cols.map(column => (column.label || "").trim());
+    const rows = response.table.rows || [];
+    if (rows.length === 0) throw new Error("表格中没有可读取的数据");
+
+    charData = {};
+    rows.forEach(row => {
+      const values = {};
+      (row.c || []).forEach((cell, index) => {
+        values[columns[index]] = cell ? cell.v : "";
+      });
+      if (!values.lesson || !values.character) return;
+      if (!charData[values.lesson]) charData[values.lesson] = {};
+      charData[values.lesson][values.character] = {
+        pinyin: values.pinyin || "",
+        english: values.english || "",
+        words: [
+          { word: values.word1 || "", pinyin: values.word1_pinyin || "", english: values.word1_english || "" },
+          { word: values.word2 || "", pinyin: values.word2_pinyin || "", english: values.word2_english || "" }
+        ]
+      };
+    });
+
+    lessonOrder = Object.keys(charData);
+    if (lessonOrder.length === 0) {
+      throw new Error("没有找到 lesson 和 character 列，请检查表格首行列名");
+    }
+    initLessonSelect();
+    loadLesson(lessonOrder[0]);
+    setLoadStatus("");
+  })
+  .catch(error => {
+    console.error("Google 表格加载失败:", error);
+    setLoadStatus("课程数据暂时无法加载。请确认 Google 表格允许“知道链接的任何人查看”，然后刷新页面。", true);
+  });
+
+// 初始化 Lesson 下拉
+function initLessonSelect() {
+  const select = document.getElementById("lessonSelect");
+  select.innerHTML = "";
+  lessonOrder.forEach(lesson => {
+    const opt = document.createElement("option");
+    opt.value = lesson;
+    opt.textContent = lesson;
+    select.appendChild(opt);
+  });
+  select.addEventListener("change", () => loadLesson(select.value));
+}
+
+// 加载指定 Lesson
+function loadLesson(lesson) {
+  currentLesson = lesson;
+  currentChars = Object.keys(charData[lesson]);
+  initCharSelect();
+  loadCharacter(0);
+}
+
+// 初始化 Character 下拉
+function initCharSelect() {
+  const select = document.getElementById("charSelect");
+  select.innerHTML = "";
+  currentChars.forEach((char, index) => {
+    const opt = document.createElement("option");
+    opt.value = index;
+    opt.textContent = char;
+    select.appendChild(opt);
+  });
+  select.addEventListener("change", () => {
+    loadCharacter(parseInt(select.value));
+  });
+}
+
+// 加载指定汉字
+function loadCharacter(index) {
+  currentChar = currentChars[index];
+  const info = charData[currentLesson][currentChar];
+
+  document.getElementById("charInfo").textContent = `${currentChar} (${info.pinyin}) - ${info.english}`;
+  document.getElementById("charSelect").value = index;
+
+  // 显示词列表
+  const wordList = document.getElementById("wordList");
+  wordList.innerHTML = "";
+  info.words.forEach(w => {
+    if (w.word) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="word-chinese">${w.word}</span> (${w.pinyin}) - ${w.english}`;
+
+      const playBtn = document.createElement("button");
+      playBtn.textContent = "🔊";
+      playBtn.style.fontSize = "4vw";
+      playBtn.addEventListener("click", () => {
+        const utter = new SpeechSynthesisUtterance(w.word);
+        utter.lang = "zh-CN";
+        speechSynthesis.speak(utter);
+      });
+
+      li.appendChild(playBtn);
+      wordList.appendChild(li);
+    }
+  });
+
+  renderCharacterAndPractice(currentChar);
+}
+
+// 渲染汉字和练习区
+function renderCharacterAndPractice(text) {
+  document.getElementById("character").innerHTML = "";
+  const size = Math.min(window.innerWidth * 0.4, 180);
+  writer = HanziWriter.create('character', text, { width: size, height: size, padding: 5, showOutline: true });
+  writer.loopCharacterAnimation();
+
+  const container = document.getElementById("practiceContainer");
+  container.innerHTML = "";
+  for (let i = 0; i < 8; i++) {
+    const div = document.createElement("div");
+    div.className = "practice-box";
+    container.appendChild(div);
+    const practiceWriter = HanziWriter.create(div, text, {
+      width: size,
+      height: size,
+      padding: 8,
+      showOutline: true,
+      showCharacter: false
+    });
+    practiceWriter.quiz();
+  }
+}
+
+// 播放当前汉字声音
+document.getElementById("playAudio").addEventListener("click", () => {
+  const utter = new SpeechSynthesisUtterance(currentChar);
+  utter.lang = "zh-CN";
+  speechSynthesis.speak(utter);
+});
+</script>
+
+</body>
+</html>
+
