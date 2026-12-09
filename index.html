@@ -94,6 +94,7 @@
 <br>
 <p>Select a Chinese character:</p>
 <select id="charSelect"></select>
+<p id="loadStatus" role="status" aria-live="polite"></p>
 <br>
 
 <div id="charAudioContainer">
@@ -113,7 +114,8 @@
 <br><br>
 
 <script>
-const SHEET_URL = "https://opensheet.vercel.app/1OhIY2yvP9_K4SsIk0yTDi-0-vOof99hoXYclf8lt_CY/工作表1";
+const SHEET_ID = "1OhIY2yvP9_K4SsIk0yTDi-0-vOof99hoXYclf8lt_CY";
+const SHEET_NAME = "工作表1";
 
 let charData = {};   // 按 Lesson 存储: charData[lesson] = { character: {pinyin, english, words} }
 let lessonOrder = [];
@@ -122,24 +124,79 @@ let currentChars = [];
 let currentChar = "";
 let writer;
 
-// 加载数据
-fetch(SHEET_URL)
-  .then(res => res.json())
-  .then(data => {
-    data.forEach(row => {
-      if (!charData[row.lesson]) charData[row.lesson] = {};
-      charData[row.lesson][row.character] = {
-        pinyin: row.pinyin,
-        english: row.english,
+// 加载 Google 表格（直接使用 Google Visualization 接口，不依赖已暂停的 opensheet 服务）
+function loadSheetData() {
+  return new Promise((resolve, reject) => {
+    const callbackName = "__hanziPracticeSheetResponse";
+    const script = document.createElement("script");
+    const timeoutId = setTimeout(() => finish(new Error("请求超时")), 15000);
+    let finished = false;
+
+    function finish(error, response) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeoutId);
+      script.remove();
+      delete window[callbackName];
+      if (error) reject(error);
+      else resolve(response);
+    }
+
+    window[callbackName] = response => finish(null, response);
+    script.onerror = () => finish(new Error("无法连接 Google 表格"));
+    const tqx = encodeURIComponent(`out:json;responseHandler:${callbackName}`);
+    const sheet = encodeURIComponent(SHEET_NAME);
+    script.src = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=${tqx}&sheet=${sheet}&headers=1`;
+    document.head.appendChild(script);
+  });
+}
+
+function setLoadStatus(message, isError = false) {
+  const status = document.getElementById("loadStatus");
+  status.textContent = message;
+  status.style.color = isError ? "#b00020" : "#555";
+}
+
+loadSheetData()
+  .then(response => {
+    if (!response || response.status !== "ok" || !response.table) {
+      const detail = response && response.errors && response.errors[0] ? (response.errors[0].detailed_message || response.errors[0].reason) : "Google 表格没有返回有效数据";
+      throw new Error(detail);
+    }
+
+    const columns = response.table.cols.map(column => (column.label || "").trim());
+    const rows = response.table.rows || [];
+    if (rows.length === 0) throw new Error("表格中没有可读取的数据");
+
+    charData = {};
+    rows.forEach(row => {
+      const values = {};
+      (row.c || []).forEach((cell, index) => {
+        values[columns[index]] = cell ? cell.v : "";
+      });
+      if (!values.lesson || !values.character) return;
+      if (!charData[values.lesson]) charData[values.lesson] = {};
+      charData[values.lesson][values.character] = {
+        pinyin: values.pinyin || "",
+        english: values.english || "",
         words: [
-          { word: row.word1, pinyin: row.word1_pinyin, english: row.word1_english },
-          { word: row.word2, pinyin: row.word2_pinyin, english: row.word2_english }
+          { word: values.word1 || "", pinyin: values.word1_pinyin || "", english: values.word1_english || "" },
+          { word: values.word2 || "", pinyin: values.word2_pinyin || "", english: values.word2_english || "" }
         ]
       };
     });
+
     lessonOrder = Object.keys(charData);
+    if (lessonOrder.length === 0) {
+      throw new Error("没有找到 lesson 和 character 列，请检查表格首行列名");
+    }
     initLessonSelect();
     loadLesson(lessonOrder[0]);
+    setLoadStatus("");
+  })
+  .catch(error => {
+    console.error("Google 表格加载失败:", error);
+    setLoadStatus(`课程数据加载失败：${error.message}。请确认表格公开可查看、工作表名为“工作表1”，然后刷新页面。`, true);
   });
 
 // 初始化 Lesson 下拉
@@ -245,3 +302,5 @@ document.getElementById("playAudio").addEventListener("click", () => {
 
 </body>
 </html>
+
+
